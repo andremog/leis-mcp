@@ -19,7 +19,8 @@ from ..text import TextNormalizer
 class Label(ABC):
     """A provision label: parses user input and recognizes the label at the start of a source line."""
 
-    _MARKUP = re.compile(r"^\s*[*_]+\s*")
+    # Markup at the start of the line and inside the label: "**Art**. 1º", "**§** 1º", "**I** -", "**a**)"
+    _MARKUP = re.compile(r"^\s*[*_]+\s*|[*_]+")
     _STRIKE_EDGE = re.compile(r"^(?:~~\s*)+|(?:\s*~~)+$")
     # Quotes and emphasis that wrap a label. Letters and digits are excluded, so a failed match
     # does not walk back through the line.
