@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Version (optional): leave empty to use pyproject.toml"
+        description: "Version to release (e.g. 0.3.2 or patch/minor/major; leave empty to use pyproject.toml)"
         required: false
         type: string
       testpypi:
@@ -30,6 +30,7 @@ jobs:
     outputs:
       version: ${{ steps.meta.outputs.version }}
       tag: ${{ steps.meta.outputs.tag }}
+      needs_bump: ${{ steps.meta.outputs.needs_bump }}
     steps:
       - name: Require main
         if: github.ref != 'refs/heads/main'
@@ -47,35 +48,99 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Check version and tag
+      - uses: astral-sh/setup-uv@v5
+
+      - name: Resolve version and tag
         id: meta
         env:
           INPUT_VERSION: ${{ inputs.version }}
         run: |
-          PYPROJECT=$(python3 -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")
-          VERSION="${INPUT_VERSION:-$PYPROJECT}"
-          if [ "$VERSION" != "$PYPROJECT" ]; then
-            echo "::error::Version mismatch (input=$VERSION pyproject=$PYPROJECT). Bump pyproject.toml on main first."
-            exit 1
+          set -euo pipefail
+          PYPROJECT="$(uv version --short)"
+          RAW="${INPUT_VERSION#"${INPUT_VERSION%%[![:space:]]*}"}"
+          RAW="${RAW%"${RAW##*[![:space:]]}"}"
+
+          if [ -z "$RAW" ]; then
+            VERSION="$PYPROJECT"
+          elif [[ "$RAW" =~ ^(major|minor|patch)$ ]]; then
+            VERSION="$(uv version --frozen --dry-run --short --bump "$RAW")"
+          else
+            RAW="${RAW#v}"
+            VERSION="$(uv version --frozen --dry-run --short -- "$RAW")"
           fi
-          if git rev-parse "v$VERSION" >/dev/null 2>&1; then
+
+          if git rev-parse "refs/tags/v$VERSION" >/dev/null 2>&1; then
             echo "::error::Tag v$VERSION already exists"
             exit 1
           fi
+
+          if [ "$VERSION" != "$PYPROJECT" ]; then
+            NEEDS_BUMP="true"
+          else
+            NEEDS_BUMP="false"
+          fi
+
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
+          echo "needs_bump=$NEEDS_BUMP" >> "$GITHUB_OUTPUT"
 
   ci:
     name: Quality checks
     needs: meta
     uses: ./.github/workflows/ci.yml
 
+  bump:
+    name: Bump version
+    needs: [meta, ci]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      sha: ${{ steps.commit.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        if: needs.meta.outputs.needs_bump == 'true'
+
+      - uses: astral-sh/setup-uv@v5
+        if: needs.meta.outputs.needs_bump == 'true'
+        with:
+          enable-cache: true
+
+      - name: Update pyproject.toml and uv.lock
+        if: needs.meta.outputs.needs_bump == 'true'
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          uv version --frozen -- "$VERSION"
+          uv sync
+
+      - name: Commit and push version bump
+        id: commit
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+          NEEDS_BUMP: ${{ needs.meta.outputs.needs_bump }}
+        run: |
+          set -euo pipefail
+          if [ "$NEEDS_BUMP" != "true" ]; then
+            echo "sha=${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add pyproject.toml uv.lock
+          git commit -m "chore: release $VERSION"
+          git push origin HEAD:main
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
   build:
     name: Build distributions
-    needs: [meta, ci]
+    needs: [meta, bump]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.bump.outputs.sha }}
 
       - uses: astral-sh/setup-uv@v5
         with:
@@ -154,12 +219,14 @@ jobs:
 
   release:
     name: Tag and GitHub release
-    needs: [meta, pypi]
+    needs: [meta, bump, pypi]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.bump.outputs.sha }}
 
       - uses: actions/download-artifact@v4
         with:
@@ -192,7 +259,7 @@ jobs:
 
   registry:
     name: Publish to the MCP Registry
-    needs: [meta, release]
+    needs: [meta, bump, release]
     runs-on: ubuntu-latest
     permissions:
       id-token: write
@@ -200,6 +267,8 @@ jobs:
       MCP_PUBLISHER_VERSION: v1.8.1
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.bump.outputs.sha }}
 
       - uses: actions/download-artifact@v4
         with:
