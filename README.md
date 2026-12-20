@@ -37,6 +37,9 @@ ler_artigo("8245/1991", "23", inciso="III")
 > [!IMPORTANT]
 > O texto é convertido automaticamente das fontes oficiais e pode conter erros de conversão ou OCR. Ele não substitui a publicação no Diário Oficial. Toda resposta do servidor traz o link `fonte` e esse aviso.
 
+> [!NOTE]
+> **Prefere conectar sem instalar nada local?** Estamos preparando o [**CitaLei**](https://citalei.app?utm_source=github&utm_medium=readme&utm_campaign=launch), a versão hospedada deste MCP para usar por URL no Claude, ChatGPT e outros clientes. O pacote open-source local abaixo continua gratuito sob licença MIT.
+
 ## Destaques
 
 - 📜 **Texto exato.** Artigo, parágrafo, inciso e alínea, com o caput como contexto e a citação pronta (`art. 23, III`).
